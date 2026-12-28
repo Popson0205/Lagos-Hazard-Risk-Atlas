@@ -74,7 +74,13 @@ export class LayerManager {
     // Done before the tile layer is added so tiles are only ever requested
     // once, with the final range. If it fails (no valid pixels, tile server
     // busy) we fall back to the catalogue's fixed rescale.
-    if (detail.layer_type === "raster" && detail.tile_url && detail.style?.colormap_name && !detail.style?.xyz_url) {
+    if (
+      detail.layer_type === "raster" &&
+      detail.tile_url &&
+      detail.style?.colormap_name &&
+      !detail.style?.xyz_url &&
+      !detail.style?.fixed_range
+    ) {
       try {
         const range = await api.getLayerRange(layerId, this.aoiGeometry, detail.scene_id ?? this.currentSceneId);
         detail.tile_url = range.tile_url;

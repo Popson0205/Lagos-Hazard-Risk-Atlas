@@ -155,7 +155,11 @@ export function buildLayerCard(
   chips.className = "layer-chips";
   const kind = document.createElement("span");
   kind.className = "chip";
-  kind.textContent = layer.layer_type === "raster" ? "Satellite imagery" : "Risk zones";
+  kind.textContent = layer.style?.fixed_range
+    ? "Model output"
+    : layer.layer_type === "raster"
+      ? "Satellite imagery"
+      : "Risk zones";
   chips.appendChild(kind);
   if (layer.style?.stac) {
     const live = document.createElement("span");

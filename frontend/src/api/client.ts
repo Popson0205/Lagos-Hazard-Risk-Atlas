@@ -10,6 +10,7 @@ import type {
   AnalysisRequest,
   AnalysisResult,
   STACItem,
+  ImpactSummary,
 } from "../types";
 
 const BASE = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
@@ -93,6 +94,14 @@ export const api = {
     getJSON<GeoJSON.Feature>(`${BASE}/boundaries/${level}/${encodeURIComponent(code)}`),
 
   runAnalysis: (request: AnalysisRequest) => postJSON<AnalysisResult>(`${BASE}/analysis`, request),
+
+  /** Flooded area per storm-surge level, plus buildings affected and their
+   * depth bands when footprints are loaded (see backend/app/services/building_impact.py). */
+  getImpactSummary: () => getJSON<ImpactSummary>(`${BASE}/impact/summary`),
+
+  /** Affected buildings for one surge level, as points with their depth. */
+  getImpactBuildings: (level: number) =>
+    getJSON<GeoJSON.FeatureCollection>(`${BASE}/impact/buildings?level=${level}`),
 
   /** Browse real Planetary Computer scenes for a collection/date-range —
    * this is the FarmScan-style "search, then pick one" flow that replaced

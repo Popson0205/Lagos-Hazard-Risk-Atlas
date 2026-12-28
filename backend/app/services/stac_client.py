@@ -49,6 +49,7 @@ from urllib.parse import urlencode
 from pystac_client import Client
 
 from app.config import get_settings
+from app.services.local_rasters import LOCAL_PREFIX, prepare_raster, resolve_raster
 
 settings = get_settings()
 
@@ -170,7 +171,23 @@ def search_scenes(
     return results
 
 
-def titiler_tile_url(cog_url: str, colormap_name: str | None = None, rescale: str | None = None) -> str:
+def _tiler_source(raw: str, nodata: float | None) -> tuple[str, float | None]:
+    """What to hand TiTiler for a stored raster: (url_or_path, nodata_param).
+
+    Local rasters with a nodata value get a display copy instead of a query
+    parameter (see services/local_rasters.py), so no parameter is returned.
+    """
+    if raw.startswith(LOCAL_PREFIX):
+        return prepare_raster(raw, nodata), None
+    return raw, nodata
+
+
+def titiler_tile_url(
+    cog_url: str,
+    colormap_name: str | None = None,
+    rescale: str | None = None,
+    nodata: float | None = None,
+) -> str:
     """Build a TiTiler tile URL template for a given (already-signed) COG URL.
 
     WebMercatorQuad is the standard tile grid Leaflet itself uses — this
@@ -180,11 +197,16 @@ def titiler_tile_url(cog_url: str, colormap_name: str | None = None, rescale: st
     layer's tiles 404'd while the layer metadata request itself worked
     fine — the same bug already fixed for stac_tile_url below, just never
     applied to this sibling function for stored COGs."""
-    base = f"{settings.titiler_mount_path}/cog/tiles/WebMercatorQuad/{{z}}/{{x}}/{{y}}.png?url={cog_url}"
+    source, nodata_param = _tiler_source(cog_url, nodata)
+    base = f"{settings.titiler_mount_path}/cog/tiles/WebMercatorQuad/{{z}}/{{x}}/{{y}}.png?url={source}"
     if colormap_name:
         base += f"&colormap_name={colormap_name}"
     if rescale:
         base += f"&rescale={rescale}"
+    if nodata_param is not None:
+        # Plain URLs only: treat this value as "no data" so it renders
+        # transparent (local rasters get the same effect via a display copy).
+        base += f"&nodata={nodata_param}"
     return base
 
 
@@ -509,10 +531,15 @@ def stac_statistics_url(
     return f"{settings.titiler_internal}/stac/statistics", params
 
 
-def cog_statistics_url(raster_url: str, max_size: int | None = None) -> tuple[str, list[tuple[str, str]]]:
+def cog_statistics_url(
+    raster_url: str, max_size: int | None = None, nodata: float | None = None
+) -> tuple[str, list[tuple[str, str]]]:
     """Same as stac_statistics_url, for a layer with a stored/static COG
     (layer.raster_url) rather than a live STAC recipe."""
-    params: list[tuple[str, str]] = [("url", raster_url)]
+    source, nodata_param = _tiler_source(raster_url, nodata)
+    params: list[tuple[str, str]] = [("url", source)]
+    if nodata_param is not None:
+        params.append(("nodata", str(nodata_param)))
     if max_size is not None:
         params.append(("max_size", str(max_size)))
     return f"{settings.titiler_internal}/cog/statistics", params
@@ -538,9 +565,15 @@ def stac_point_url(
     return f"{settings.titiler_internal}/stac/point", params
 
 
-def cog_point_url(raster_url: str) -> tuple[str, list[tuple[str, str]]]:
+def cog_point_url(
+    raster_url: str, nodata: float | None = None
+) -> tuple[str, list[tuple[str, str]]]:
     """Same as stac_point_url, for a layer with a stored/static COG."""
-    return f"{settings.titiler_internal}/cog/point", [("url", raster_url)]
+    source, nodata_param = _tiler_source(raster_url, nodata)
+    params: list[tuple[str, str]] = [("url", source)]
+    if nodata_param is not None:
+        params.append(("nodata", str(nodata_param)))
+    return f"{settings.titiler_internal}/cog/point", params
 
 
 def stac_tile_url(

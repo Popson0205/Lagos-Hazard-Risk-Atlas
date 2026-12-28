@@ -14,6 +14,7 @@ from app.routers.analysis import _post_statistics_with_retry
 from app.schemas import LayerOut, LayerDetailOut, LayerRangeOut, LayerRangeRequest
 from app.services import boundaries as boundaries_service
 from app.services import stac_client
+from app.services.local_rasters import raster_file_exists
 from app.services.stac_client import titiler_tile_url
 
 router = APIRouter(prefix="/layers", tags=["layers"])
@@ -111,9 +112,16 @@ def get_layer(
             cloud_cover = item.properties.get("eo:cloud_cover")
             resolved_scene_id = item.id
         elif layer.raster_url:
+            if not raster_file_exists(layer.raster_url):
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"{layer.name} isn't on the server yet — its raster file hasn't been uploaded.",
+                )
             colormap = (layer.style or {}).get("colormap_name")
             rescale = (layer.style or {}).get("rescale")
-            tile_url = titiler_tile_url(layer.raster_url, colormap, rescale)
+            tile_url = titiler_tile_url(
+                layer.raster_url, colormap, rescale, nodata=(layer.style or {}).get("nodata")
+            )
     elif layer.layer_type == "vector":
         features_url = f"{settings.api_v1_prefix}/layers/{layer.id}/features"
 
@@ -202,7 +210,9 @@ def get_layer_range(layer_id: str, body: LayerRangeRequest, db: Session = Depend
                 max_size=512,
             )
         else:
-            url, params = stac_client.cog_statistics_url(layer.raster_url, max_size=512)
+            url, params = stac_client.cog_statistics_url(
+            layer.raster_url, max_size=512, nodata=(layer.style or {}).get("nodata")
+        )
 
         resp = _post_statistics_with_retry(
             url, params, {"type": "Feature", "geometry": geometry, "properties": {}}

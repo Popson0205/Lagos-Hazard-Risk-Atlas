@@ -14,6 +14,7 @@ const COLORMAP_GRADIENTS: Record<string, string[]> = {
   terrain: ["#333399", "#00994d", "#b3d96b", "#e6c35c", "#a0522d", "#ffffff"],
   jet: ["#00007f", "#0000ff", "#00ffff", "#ffff00", "#ff0000", "#7f0000"],
   bwr: ["#0000ff", "#ffffff", "#ff0000"],
+  turbo: ["#30123b", "#4675ed", "#1bcfd4", "#61fc6c", "#d1e834", "#fe9b2d", "#d93806", "#7a0403"],
   gray: ["#000000", "#ffffff"],
   greys: ["#000000", "#ffffff"],
 };

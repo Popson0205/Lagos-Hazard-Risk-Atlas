@@ -112,7 +112,7 @@ def identify(
             nodata=stac_recipe.get("nodata"),
         )
     elif layer.raster_url:
-        url, params = stac_client.cog_point_url(layer.raster_url)
+        url, params = stac_client.cog_point_url(layer.raster_url, nodata=style.get("nodata"))
     else:
         raise HTTPException(
             status_code=501,
