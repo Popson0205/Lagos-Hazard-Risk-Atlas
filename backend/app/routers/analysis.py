@@ -190,7 +190,9 @@ def _run_raster_analysis(layer: Layer, body: AnalysisRequest, request: Request) 
         )
         observed_at = str(item.datetime) if item.datetime else None
     elif layer.raster_url:
-        url, params = stac_client.cog_statistics_url(layer.raster_url, max_size=512)
+        url, params = stac_client.cog_statistics_url(
+            layer.raster_url, max_size=512, nodata=(layer.style or {}).get("nodata")
+        )
         observed_at = None
         relaxed_search = False
     else:

@@ -13,6 +13,15 @@ from app.models import HazardTheme, Layer, Scenario
 
 CATALOGUE_PATH = Path(__file__).resolve().parents[2] / "data" / "catalogue" / "hazard_layers.json"
 
+# Layers removed from the catalogue. Seeding only upserts, so without this a
+# retired row would stay in the database after its entry was deleted from the
+# JSON. Add an id here when retiring a layer.
+RETIRED_LAYER_IDS = [
+    # Live NDWI "water extent" from Sentinel-2: replaced by the storm-surge
+    # depth layers (coastal_flooding_surge_depth_*).
+    "coastal_flooding_water_extent_live",
+]
+
 HAZARD_THEMES = [
     ("coastal_flooding", "Coastal Flooding & Storm Surge", 1),
     ("pluvial_flooding", "Pluvial & Flash Flooding", 2),
@@ -64,6 +73,11 @@ def run():
                 # in the one database that mattered.
                 for column, value in entry.items():
                     setattr(existing, column, value)
+            db.commit()
+            for layer_id in RETIRED_LAYER_IDS:
+                retired = db.get(Layer, layer_id)
+                if retired is not None:
+                    db.delete(retired)
             db.commit()
         print("Seed complete.")
     finally:

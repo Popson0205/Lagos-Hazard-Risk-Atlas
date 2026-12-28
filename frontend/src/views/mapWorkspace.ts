@@ -17,6 +17,7 @@ import {
   modalFocus, setActionContext, escapeHtml, areaChartHtml, expandSection, promptName, type LayerCard,
 } from "../ui";
 import { saveReport } from "./reports";
+import { initBuildingImpact } from "./buildingImpact";
 
 type Aoi = AoiSelection | DrawnAoi;
 
@@ -72,6 +73,7 @@ export async function initMapWorkspace(): Promise<void> {
     legendEl.classList.toggle("has-content", detail !== null);
   };
   setupIdentify(map, layers, identifyResultEl);
+  initBuildingImpact(map);
 
   // --- Analysis result popup (replaces dumping raw figures in the sidebar) ---
   function openAnalysisModal(): void {
@@ -844,6 +846,20 @@ export async function initMapWorkspace(): Promise<void> {
     }
   }
 
+  /** Heading above a group of mutually exclusive layers in the Data Layers list. */
+  function buildGroupHead(title: string, hint: string): HTMLLIElement {
+    const li = document.createElement("li");
+    li.className = "layer-group-head";
+    const t = document.createElement("span");
+    t.className = "layer-group-title";
+    t.textContent = title;
+    const h = document.createElement("span");
+    h.className = "layer-group-hint";
+    h.textContent = hint;
+    li.append(t, h);
+    return li;
+  }
+
   async function refreshLayerList() {
     const hazard = hazardSelect.value || undefined;
     const scenario = scenarioSelect.value || undefined;
@@ -871,7 +887,13 @@ export async function initMapWorkspace(): Promise<void> {
       return;
     }
 
+    const groupHeadShown = new Set<string>();
     for (const layer of layerCatalogue) {
+      const group = layer.style?.exclusive_group;
+      if (group && !groupHeadShown.has(group)) {
+        groupHeadShown.add(group);
+        layerListEl.appendChild(buildGroupHead(layer.style?.group_label ?? group, "Show one at a time"));
+      }
       const card = buildLayerCard(layer, layers.isActive(layer.id), layers.getOpacity(layer.id), (v) =>
         layers.setOpacity(layer.id, v)
       );
@@ -880,6 +902,15 @@ export async function initMapWorkspace(): Promise<void> {
       checkbox.addEventListener("change", async () => {
         checkbox.disabled = true;
         card.setLoading(true);
+        // Members of an exclusive group (e.g. the 1–4 m surge levels) replace
+        // each other: turn the others off before switching this one on.
+        if (checkbox.checked && group) {
+          for (const other of layerCatalogue) {
+            if (other.id !== layer.id && other.style?.exclusive_group === group && layers.isActive(other.id)) {
+              await setLayerOn(other.id, false);
+            }
+          }
+        }
         // A pinned scene_id is only meaningful for the collection it was
         // searched against — toggling the layer selection at all resets it,
         // so a Sentinel-2 scene picked for Coastal Flooding can't get sent

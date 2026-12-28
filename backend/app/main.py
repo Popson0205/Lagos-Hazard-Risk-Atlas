@@ -13,7 +13,7 @@ from app.config import get_settings
 from app.database import engine
 from app.tiler import create_tiler_app
 from app import accounts
-from app.routers import hazards, layers, features, scenarios, search, analysis, health, boundaries, imagery
+from app.routers import hazards, layers, features, scenarios, search, analysis, health, boundaries, imagery, impact
 
 settings = get_settings()
 log = logging.getLogger("atlas")
@@ -44,6 +44,7 @@ app.include_router(features.router, prefix=settings.api_v1_prefix)
 app.include_router(search.router, prefix=settings.api_v1_prefix)
 app.include_router(analysis.router, prefix=settings.api_v1_prefix)
 app.include_router(boundaries.router, prefix=settings.api_v1_prefix)
+app.include_router(impact.router, prefix=settings.api_v1_prefix)
 # imagery.router already declares its own "/api/v1/imagery" prefix, so no
 # extra prefix here. (Its /item/...json endpoint is no longer fetched by
 # TiTiler — see app/tiler.py — but stays as a handy way to inspect an item.)

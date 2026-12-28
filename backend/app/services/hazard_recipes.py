@@ -17,11 +17,14 @@ behind the separate /api/v1/imagery/search endpoint.
 
 This is intentionally a *starting point*, not a finished set of validated
 hazard models:
-  - extreme_heat, coastal_flooding and drought_water_stress below use
-    well-established, simple band math (thermal band -> LST, NDWI -> water
-    extent, NDVI -> vegetation stress) computed live from a single Sentinel/
-    Landsat scene that already covers Lagos — safe to treat as real
-    first-pass layers.
+  - extreme_heat and drought_water_stress below use well-established, simple
+    band math (thermal band -> LST, NDVI -> vegetation stress) computed live
+    from a single Sentinel/Landsat scene that already covers Lagos — safe to
+    treat as real first-pass layers.
+  - coastal_flooding is no longer a live recipe. It uses the project's
+    storm-surge depth rasters (local:// raster_url, see services/
+    local_rasters.py and services/building_impact.py), because a NDWI
+    "water now" image is not a flood-risk layer.
   - riverine_flooding (JRC Global Surface Water "seasonality" tiles) and
     coastal_erosion's second layer (JRC "change" tiles) are real multi-
     decade satellite products too, but pre-rendered by JRC/Google, not a
@@ -60,19 +63,6 @@ HAZARD_RECIPES: dict[str, dict] = {
         "colormap_name": "coolwarm",  # blue (min) -> red (max)
         "max_cloud_cover": 20,
         "lookback_days": 90,
-    },
-    "coastal_flooding": {
-        "collection": "sentinel-2-l2a",
-        # NDWI (McFeeters): (Green - NIR) / (Green + NIR). Positive values
-        # are open water / saturated ground — a reasonable proxy for
-        # current flood/inundation extent, not a forecast or return-period
-        # flood risk map.
-        "assets": ["B03", "B08"],
-        "expression": "(B03-B08)/(B03+B08)",
-        "rescale": "-1,1",
-        "colormap_name": "rdbu",
-        "max_cloud_cover": 20,
-        "lookback_days": 60,
     },
     "drought_water_stress": {
         "collection": "sentinel-2-l2a",

@@ -14,6 +14,7 @@ const COLORMAP_GRADIENTS: Record<string, string[]> = {
   terrain: ["#333399", "#00994d", "#b3d96b", "#e6c35c", "#a0522d", "#ffffff"],
   jet: ["#00007f", "#0000ff", "#00ffff", "#ffff00", "#ff0000", "#7f0000"],
   bwr: ["#0000ff", "#ffffff", "#ff0000"],
+  turbo: ["#30123b", "#4675ed", "#1bcfd4", "#61fc6c", "#d1e834", "#fe9b2d", "#d93806", "#7a0403"],
   gray: ["#000000", "#ffffff"],
   greys: ["#000000", "#ffffff"],
 };
@@ -43,6 +44,29 @@ export function renderLegend(container: HTMLElement, detail: LayerDetail | null)
   if (!detail) return;
 
   const style = detail.style;
+
+  // Class rasters (e.g. coastal flood depth bands): one swatch per class.
+  if (style?.classes?.length) {
+    const title = document.createElement("div");
+    title.className = "legend-title";
+    title.textContent = detail.name;
+    container.appendChild(title);
+    const list = document.createElement("ul");
+    list.className = "legend-classes";
+    for (const c of style.classes) {
+      const li = document.createElement("li");
+      const sw = document.createElement("span");
+      sw.className = "legend-swatch";
+      sw.style.background = c.color;
+      const label = document.createElement("span");
+      label.textContent = c.label;
+      li.append(sw, label);
+      list.appendChild(li);
+    }
+    container.appendChild(list);
+    return;
+  }
+
   let gradient: string | null = null;
   let range: [number, number] | null = null;
 

@@ -26,6 +26,22 @@ export interface LayerStyle {
   /** Fixed [min, max] for pre-rendered layers that can't be calculated
    * (e.g. JRC seasonality, 0-12 months). Shown on the legend ramp. */
   legend_range?: [number, number];
+  /** Raster value that means "no data" and is drawn transparent (0 m of
+   * surge water is dry land, not the bottom of the colour ramp). */
+  nodata?: number;
+  /** Keep the catalogue's rescale/legend range instead of stretching it to
+   * the values in the current area. Used by the storm-surge layers so the
+   * four levels stay directly comparable. */
+  fixed_range?: boolean;
+  /** Layers sharing this key are shown one at a time: switching one on turns
+   * the others off. */
+  exclusive_group?: string;
+  group_label?: string;
+  surge_level_m?: number;
+  /** Discrete colour table for class rasters (TiTiler colormap JSON). */
+  colormap?: Record<string, number[]>;
+  /** Legend entries for class rasters: one swatch per class value. */
+  classes?: { value: number; label: string; color: string }[];
   /** Present only on "live" layers — which Planetary Computer STAC
    * collection to browse/search scenes from (see STACItem below). */
   stac?: { collection: string };
@@ -210,4 +226,28 @@ export interface SavedItem<P = SavedMapPayload | SavedAoiPayload> {
   name: string;
   payload: P;
   created_at: string;
+}
+
+/** GET /api/v1/impact/summary — see backend/app/services/building_impact.py. */
+export interface ImpactScenario {
+  id: string;
+  level_m: number;
+  label: string;
+  flooded_area_km2: number;
+  buildings_affected: number | null;
+  /** Keyed by band label ("0–1 m", …). Null when footprints aren't loaded. */
+  buildings_by_band: Record<string, number> | null;
+  affected_footprint_m2: number | null;
+}
+
+export interface ImpactSummary {
+  model: { cell_size_m: number; crs: string | null; modelled_area_km2: number };
+  bands: string[];
+  buildings: {
+    available: boolean;
+    source: string | null;
+    total: number | null;
+    not_sampled: number | null;
+  };
+  scenarios: ImpactScenario[];
 }

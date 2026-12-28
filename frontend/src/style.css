@@ -735,3 +735,67 @@ main#main-content { flex: 1; min-height: 0; position: relative; outline: none; }
   .modal-close, .modal-actions { display: none !important; }
   .modal-figures details:not([open]) > .figures-grid { display: grid; }
 }
+
+/* --- Storm-surge layer group (Data Layers) ----------------------------- */
+.layer-group-head {
+  list-style: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
+.layer-group-title { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.layer-group-hint { font-size: 11px; color: var(--faint); white-space: nowrap; }
+
+/* --- Building Impact panel --------------------------------------------- */
+.impact-scroll { overflow-x: auto; margin: 0 -2px; }
+.impact-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.impact-table th, .impact-table td {
+  padding: 6px 3px;
+  text-align: right;
+  border-bottom: 1px solid var(--line-soft);
+  white-space: nowrap;
+}
+.impact-table thead th {
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: .02em;
+  color: var(--muted);
+  padding-bottom: 6px;
+  border-bottom-color: var(--line);
+  white-space: normal;
+  vertical-align: bottom;
+}
+.impact-table .impact-group { text-align: center; padding-bottom: 3px; border-bottom: 1px solid var(--line-soft); }
+.impact-table tbody th { font-size: 12px; }
+.impact-table tbody th { text-align: left; font-weight: 600; }
+.impact-table th:first-child, .impact-table td:first-child { text-align: left; }
+.band-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  margin-right: 4px;
+  vertical-align: 1px;
+}
+.impact-note { font-size: 11.5px; line-height: 1.5; color: var(--muted); margin: 8px 0 0; }
+.impact-error { color: var(--danger); }
+.impact-map-control { margin-top: 14px; display: grid; gap: 6px; }
+.impact-map-control label { font-size: 12px; font-weight: 600; color: var(--muted); }
+.impact-map-control select:disabled { opacity: .5; cursor: not-allowed; }
+.impact-status { font-size: 11.5px; color: var(--muted); min-height: 1.4em; margin: 0; }
+
+/* --- Class legend (coastal flood depth bands) --------------------------- */
+.legend-classes { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.legend-classes li { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text); }
+.legend-swatch { width: 14px; height: 10px; border-radius: 2px; flex: none; border: 1px solid rgba(255,255,255,.25); }
