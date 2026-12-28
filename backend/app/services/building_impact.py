@@ -1,81 +1,111 @@
 """How many buildings each storm-surge level reaches, and how deep.
 
-Inputs, both in the repo under backend/data (see UPLOAD-DATA.md):
+The result comes from one of three places, checked in this order:
+
+1. A precomputed results file, backend/data/buildings/impact_results.json.gz.
+   Written once by scripts/precompute_building_impact.py from the full
+   footprint file. This is what production uses: the server reads a small
+   file and never loads the full footprint set.
+2. The footprint file itself, backend/data/buildings/lagos_building_footprints.geojson
+   (or .geojson.gz), if it is in the repo. Same method, computed on the
+   server. Fine for small files such as test data.
+3. Neither: the summary still reports flooded area per surge level, and the
+   building columns are marked unavailable.
+
+Inputs (surge rasters are always needed):
 
   rasters/coastal_flood/Lagos_Surge_Depth_{1,2,3,4}m.tif
       Water depth in metres for a 1, 2, 3 or 4 m surge. 30 m grid, UTM 31N.
-      0 = dry, nodata outside the modelled area. The four levels are nested:
-      each one floods everything the lower levels flood, and more.
-
-  buildings/lagos_building_footprints.geojson  (or .geojson.gz)
-      Building footprint polygons in WGS 84 (EPSG:4326), GeoJSON.
-      Optional. Without it the summary still reports flooded area per level,
-      and the building columns are marked unavailable.
+      0 = dry, nodata outside the modelled area. The four levels are nested.
 
 Method
   1. Footprints are reprojected to the raster grid and burned onto it. Each
-     building covers every 30 m cell it touches (all_touched), so small
+     building covers every 30 m cell it touches (all_touched=True), so small
      buildings are never lost between cells.
   2. A building's depth for a surge level is the deepest cell it touches in
      that level's raster (0 when it touches only dry cells).
-  3. "Affected" means depth > 0. Depth bands are the whole metres above
-     ground, 0-1, 1-2, 2-3 and 3-4 m, the same bands as the coastal flood
-     hazard raster.
+  3. "Affected" means depth > 0. Depth bands are whole metres, 0-1, 1-2, 2-3
+     and 3-4 m, the same bands as the coastal flood hazard raster.
 
-Because a building is counted if ANY of its cells is wet, the building count
-is a slight over-estimate at the edge of the flood (a building clipped by a
-single wet 30 m cell counts as affected). Flooded area is the exact cell count.
+A building is counted if ANY of its cells is wet, so the building count is a
+slight over-estimate at the edge of a flood. Flooded area is the exact cell count.
 
-Results are computed once per process and cached. The cache is rebuilt when
-a raster or footprint file changes on disk, so uploading new data takes
-effect without a code change.
+Footprints are processed in chunks, so memory stays bounded however large the file is.
 """
 from __future__ import annotations
 
 import gzip
 import json
+import os
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable, Iterator
 
 import numpy as np
 import rasterio
 import shapely
 from pyproj import Transformer
-from rasterio.features import rasterize
+from rasterio.features import geometry_mask
+from rasterio.transform import Affine
 from shapely.geometry import shape
 
 from app.services.local_rasters import DATA_DIR
 
 RASTER_DIR = DATA_DIR / "rasters" / "coastal_flood"
+BUILDINGS_DIR = DATA_DIR / "buildings"
+RESULTS_FILES = (BUILDINGS_DIR / "impact_results.json.gz", BUILDINGS_DIR / "impact_results.json")
 FOOTPRINT_FILES = (
-    DATA_DIR / "buildings" / "lagos_building_footprints.geojson",
-    DATA_DIR / "buildings" / "lagos_building_footprints.geojson.gz",
+    BUILDINGS_DIR / "lagos_building_footprints.geojson",
+    BUILDINGS_DIR / "lagos_building_footprints.geojson.gz",
 )
 SURGE_LEVELS = (1, 2, 3, 4)
 BAND_LABELS = ("0–1 m", "1–2 m", "2–3 m", "3–4 m")  # index i holds depths in (i, i+1]
-FOOTPRINT_SOURCE_NAME = "lagos_building_footprints.geojson"
+RESULTS_FORMAT = 1
+CHUNK_SIZE = 50_000
 
 
 class ImpactUnavailable(Exception):
-    """The surge rasters aren't on the server, or can't be combined."""
+    """The surge rasters aren't on the server, or the inputs can't be combined."""
 
 
 @dataclass
 class Impact:
     summary: dict[str, Any]
     buildings_available: bool
-    # Per surge level: indices into the building arrays that are affected, and
-    # their max depth. Only filled when footprints are loaded.
+    # Per surge level: indices into lon/lat of the affected buildings, and their depth.
     affected: dict[int, tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)
     lon: np.ndarray | None = None
     lat: np.ndarray | None = None
 
 
+@dataclass
+class Grid:
+    depths: dict[int, np.ndarray]
+    crs: Any
+    transform: Any
+    shape: tuple[int, int]
+    cell_area_m2: float
+    modelled_mask: np.ndarray
+
+
+@dataclass
+class Accumulated:
+    n: int
+    lon: np.ndarray
+    lat: np.ndarray
+    area: np.ndarray
+    sampled: np.ndarray
+    depth: dict[int, np.ndarray]
+
+
 _lock = threading.Lock()
 _cached: Impact | None = None
 _cached_signature: tuple | None = None
+
+
+def _first_existing(paths: Iterable[Path]) -> Path | None:
+    return next((p for p in paths if p.is_file()), None)
 
 
 def _file_signature(path: Path) -> tuple:
@@ -86,160 +116,279 @@ def _file_signature(path: Path) -> tuple:
 
 
 def _signature() -> tuple:
-    return tuple(
-        _file_signature(RASTER_DIR / f"Lagos_Surge_Depth_{m}m.tif") for m in SURGE_LEVELS
-    ) + tuple(_file_signature(p) for p in FOOTPRINT_FILES)
+    rasters = tuple(_file_signature(RASTER_DIR / f"Lagos_Surge_Depth_{m}m.tif") for m in SURGE_LEVELS)
+    return rasters + tuple(_file_signature(p) for p in RESULTS_FILES + FOOTPRINT_FILES)
 
 
 def get_impact() -> Impact:
-    """The cached impact result, recomputed if any input file has changed."""
+    """The cached impact result, reloaded if any input file has changed."""
     global _cached, _cached_signature
     signature = _signature()
     with _lock:
         if _cached is not None and _cached_signature == signature:
             return _cached
-        _cached = _compute()
+        _cached = _load()
         _cached_signature = signature
         return _cached
 
 
-def _read_surge_grids() -> tuple[dict[int, np.ndarray], np.ndarray, Any, Any, tuple[int, int]]:
+def _load() -> Impact:
+    results = _first_existing(RESULTS_FILES)
+    if results is not None:
+        return read_results(results)
+    grid = read_grid()
+    base = base_summary(grid)
+    footprints = _first_existing(FOOTPRINT_FILES)
+    if footprints is None:
+        return Impact(summary=base, buildings_available=False)
+    acc = accumulate(iter_footprints(footprints), grid)
+    return finish(base, acc, source=footprints.name)
+
+
+# --- surge rasters ----------------------------------------------------------
+
+def read_grid() -> Grid:
     depths: dict[int, np.ndarray] = {}
-    valid_union: np.ndarray | None = None
-    grid: tuple | None = None
+    modelled: np.ndarray | None = None
+    grid_def: tuple | None = None
     cell_area_m2 = 0.0
     for level in SURGE_LEVELS:
         path = RASTER_DIR / f"Lagos_Surge_Depth_{level}m.tif"
         if not path.is_file():
             raise ImpactUnavailable(f"The {level} m surge raster hasn't been uploaded yet ({path.name}).")
         with rasterio.open(path) as src:
-            this_grid = (src.crs, src.transform, src.width, src.height)
-            if grid is None:
-                grid = this_grid
+            this = (src.crs, src.transform, src.width, src.height)
+            if grid_def is None:
+                grid_def = this
                 cell_area_m2 = abs(src.transform.a * src.transform.e)
-            elif this_grid != grid:
+            elif this != grid_def:
                 raise ImpactUnavailable("The surge rasters must share the same grid, CRS and extent.")
             band = src.read(1, masked=True)
             masked = np.ma.getmaskarray(band)
             depths[level] = np.where(masked, 0.0, band.filled(0.0)).astype(np.float32)
             valid = ~masked
-            valid_union = valid if valid_union is None else (valid_union | valid)
-    assert grid is not None and valid_union is not None
-    crs, transform, width, height = grid
-    return depths, valid_union, crs, transform, (height, width), cell_area_m2
+            modelled = valid if modelled is None else (modelled | valid)
+    assert grid_def is not None and modelled is not None
+    crs, transform, width, height = grid_def
+    return Grid(
+        depths=depths,
+        crs=crs,
+        transform=transform,
+        shape=(height, width),
+        cell_area_m2=cell_area_m2,
+        modelled_mask=modelled,
+    )
 
 
-def _load_footprints(path: Path) -> list[Any]:
-    opener = gzip.open if path.suffix == ".gz" else open
-    with opener(path, "rt", encoding="utf-8") as fh:
-        data = json.load(fh)
-    features = data["features"] if data.get("type") == "FeatureCollection" else [data]
-    geoms = []
-    for feat in features:
-        geometry = feat.get("geometry") if feat.get("type") == "Feature" else feat
-        if not geometry or geometry.get("type") not in ("Polygon", "MultiPolygon"):
-            continue
-        geom = shape(geometry)
-        if not geom.is_empty:
-            geoms.append(geom)
-    return geoms
-
-
-def _compute() -> Impact:
-    depths, valid, crs, transform, out_shape, cell_area_m2 = _read_surge_grids()
-    cell_km2 = cell_area_m2 / 1e6
-
+def base_summary(grid: Grid) -> dict[str, Any]:
+    """Everything that doesn't need the buildings: flooded area per surge level."""
+    cell_km2 = grid.cell_area_m2 / 1e6
     scenarios = []
     for level in SURGE_LEVELS:
-        flooded_cells = int(np.count_nonzero(depths[level] > 0))
+        flooded = int(np.count_nonzero(grid.depths[level] > 0))
         scenarios.append(
             {
                 "id": f"surge_{level}m",
                 "level_m": level,
                 "label": f"{level} m surge",
-                "flooded_area_km2": round(flooded_cells * cell_km2, 2),
+                "flooded_area_km2": round(flooded * cell_km2, 2),
                 "buildings_affected": None,
                 "buildings_by_band": None,
                 "affected_footprint_m2": None,
             }
         )
-
-    summary: dict[str, Any] = {
+    return {
         "model": {
-            "cell_size_m": round(float(cell_area_m2) ** 0.5, 1),
-            "crs": crs.to_string() if crs else None,
-            "modelled_area_km2": round(int(np.count_nonzero(valid)) * cell_km2, 2),
+            "cell_size_m": round(float(grid.cell_area_m2) ** 0.5, 1),
+            "crs": grid.crs.to_string() if grid.crs else None,
+            "modelled_area_km2": round(int(np.count_nonzero(grid.modelled_mask)) * cell_km2, 2),
         },
         "bands": list(BAND_LABELS),
-        "buildings": {
-            "available": False,
-            "source": None,
-            "total": None,
-            "not_sampled": None,
-        },
+        "buildings": {"available": False, "source": None, "total": None, "not_sampled": None},
         "scenarios": scenarios,
     }
 
-    footprint_path = next((p for p in FOOTPRINT_FILES if p.is_file()), None)
-    if footprint_path is None:
-        return Impact(summary=summary, buildings_available=False)
 
-    loaded = _load_footprints(footprint_path)
-    n = len(loaded)
-    geoms_wgs84 = np.empty(n, dtype=object)
-    geoms_wgs84[:] = loaded
-    if n == 0:
-        raise ImpactUnavailable(f"{footprint_path.name} has no building polygons.")
+# --- footprints -------------------------------------------------------------
 
-    # Centroid for map markers: a point guaranteed to sit inside the footprint.
-    rep = shapely.point_on_surface(geoms_wgs84)
-    lon = shapely.get_x(rep).astype(np.float64)
-    lat = shapely.get_y(rep).astype(np.float64)
+def iter_footprints(path: Path) -> Iterator[dict[str, Any]]:
+    """Yield GeoJSON features one at a time. Streams with ijson when it is installed."""
+    opener = gzip.open if path.suffix == ".gz" else open
+    try:
+        import ijson  # streaming parser; keeps memory flat for very large files
+    except ImportError:
+        ijson = None
+    with opener(path, "rb") as fh:
+        if ijson is not None:
+            yield from ijson.items(fh, "features.item", use_float=True)
+        else:
+            data = json.load(fh)
+            yield from data["features"]
 
-    to_grid = Transformer.from_crs("EPSG:4326", crs.to_string(), always_xy=True)
-    geoms_grid = shapely.transform(
-        geoms_wgs84, lambda c: np.column_stack(to_grid.transform(c[:, 0], c[:, 1]))
+
+def accumulate(features: Iterable[dict[str, Any]], grid: Grid, chunk_size: int = CHUNK_SIZE) -> Accumulated:
+    to_grid = Transformer.from_crs("EPSG:4326", grid.crs.to_string(), always_xy=True)
+
+    def project(coords: np.ndarray) -> np.ndarray:
+        return np.column_stack(to_grid.transform(coords[:, 0], coords[:, 1]))
+
+    parts: dict[str, list] = {"lon": [], "lat": [], "area": [], "sampled": []}
+    for level in SURGE_LEVELS:
+        parts[str(level)] = []
+    total = 0
+
+    height, width = grid.shape
+    inverse = ~grid.transform
+
+    def process(batch: list) -> None:
+        nonlocal total
+        m = len(batch)
+        wgs = np.empty(m, dtype=object)
+        wgs[:] = batch
+        rep = shapely.point_on_surface(wgs)  # a point guaranteed to sit inside each footprint
+        grid_geoms = shapely.transform(wgs, project)
+        area = shapely.area(grid_geoms)
+        sampled = np.zeros(m, dtype=bool)
+        max_depth = {level: np.zeros(m, dtype=np.float32) for level in SURGE_LEVELS}
+        # Each building is tested on its own, so buildings that share a 30 m cell
+        # don't overwrite each other (a burned-raster approach would drop them).
+        for i, geom in enumerate(grid_geoms):
+            minx, miny, maxx, maxy = geom.bounds
+            col_a, row_a = inverse * (minx, maxy)
+            col_b, row_b = inverse * (maxx, miny)
+            c0, c1 = max(int(np.floor(col_a)), 0), min(int(np.ceil(col_b)), width)
+            r0, r1 = max(int(np.floor(row_a)), 0), min(int(np.ceil(row_b)), height)
+            if c1 <= c0 or r1 <= r0:
+                continue  # entirely outside the modelled grid
+            window_transform = grid.transform * Affine.translation(c0, r0)
+            mask = geometry_mask(
+                [geom], out_shape=(r1 - r0, c1 - c0), transform=window_transform,
+                invert=True, all_touched=True,
+            )
+            if not mask.any():
+                continue
+            sampled[i] = True
+            for level in SURGE_LEVELS:
+                max_depth[level][i] = grid.depths[level][r0:r1, c0:c1][mask].max()
+        parts["lon"].append(shapely.get_x(rep).astype(np.float64))
+        parts["lat"].append(shapely.get_y(rep).astype(np.float64))
+        parts["area"].append(area.astype(np.float64))
+        parts["sampled"].append(sampled)
+        for level in SURGE_LEVELS:
+            parts[str(level)].append(max_depth[level])
+        total += m
+
+    batch: list = []
+    for feature in features:
+        geometry = (feature or {}).get("geometry")
+        if not geometry or geometry.get("type") not in ("Polygon", "MultiPolygon"):
+            continue
+        geom = shape(geometry)
+        if geom.is_empty:
+            continue
+        batch.append(geom)
+        if len(batch) >= chunk_size:
+            process(batch)
+            batch = []
+    if batch:
+        process(batch)
+    if total == 0:
+        raise ImpactUnavailable("The footprint file contains no building polygons.")
+
+    def cat(key: str) -> np.ndarray:
+        return np.concatenate(parts[key])
+
+    return Accumulated(
+        n=total,
+        lon=cat("lon"),
+        lat=cat("lat"),
+        area=cat("area"),
+        sampled=cat("sampled"),
+        depth={level: cat(str(level)) for level in SURGE_LEVELS},
     )
-    footprint_m2 = shapely.area(geoms_grid).astype(np.float64)
 
-    burn = rasterize(
-        ((g, i + 1) for i, g in enumerate(geoms_grid)),
-        out_shape=out_shape,
-        transform=transform,
-        fill=0,
-        dtype="int32",
-        all_touched=True,
-    ).ravel()
-    covered = burn > 0
-    cell_building = burn[covered] - 1
-    sampled = np.zeros(n, dtype=bool)
-    sampled[cell_building] = True
 
-    affected: dict[int, tuple[np.ndarray, np.ndarray]] = {}
-    for scenario, level in zip(scenarios, SURGE_LEVELS):
-        cell_depth = depths[level].ravel()[covered]
-        max_depth = np.zeros(n, dtype=np.float32)
-        np.maximum.at(max_depth, cell_building, cell_depth)
-
-        is_affected = max_depth > 0
-        idx = np.flatnonzero(is_affected)
-        band_index = np.clip(np.ceil(max_depth[idx]), 1, len(BAND_LABELS)).astype(int) - 1
-        by_band = {label: int(np.count_nonzero(band_index == i)) for i, label in enumerate(BAND_LABELS)}
-
+def finish(base: dict[str, Any], acc: Accumulated, source: str) -> Impact:
+    summary = base
+    for scenario in summary["scenarios"]:
+        level = scenario["level_m"]
+        depth = acc.depth[level]
+        idx = np.flatnonzero(depth > 0)
+        band = np.clip(np.ceil(depth[idx]), 1, len(BAND_LABELS)).astype(int) - 1
         scenario["buildings_affected"] = int(idx.size)
-        scenario["buildings_by_band"] = by_band
-        scenario["affected_footprint_m2"] = round(float(footprint_m2[idx].sum()), 1)
-        affected[level] = (idx, max_depth[idx])
-
+        scenario["buildings_by_band"] = {
+            label: int(np.count_nonzero(band == i)) for i, label in enumerate(BAND_LABELS)
+        }
+        scenario["affected_footprint_m2"] = round(float(acc.area[idx].sum()), 1)
     summary["buildings"] = {
         "available": True,
-        "source": FOOTPRINT_SOURCE_NAME,
-        "total": int(n),
+        "source": source,
+        "total": int(acc.n),
         # Footprints that touch no cell of the surge grid (outside the modelled area).
-        "not_sampled": int(n - np.count_nonzero(sampled)),
+        "not_sampled": int(acc.n - np.count_nonzero(acc.sampled)),
     }
+
+    any_wet = np.zeros(acc.n, dtype=bool)
+    for level in SURGE_LEVELS:
+        any_wet |= acc.depth[level] > 0
+    keep = np.flatnonzero(any_wet)
+    affected: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    for level in SURGE_LEVELS:
+        depth = acc.depth[level][keep]
+        idx = np.flatnonzero(depth > 0)
+        affected[level] = (idx, depth[idx])
     return Impact(
         summary=summary,
+        buildings_available=True,
+        affected=affected,
+        lon=acc.lon[keep],
+        lat=acc.lat[keep],
+    )
+
+
+# --- precomputed results ----------------------------------------------------
+
+def write_results(path: Path, impact: Impact) -> None:
+    """Write the affected buildings and summary as one small gzipped JSON file."""
+    n = len(impact.lon)
+    depth_payload: dict[str, list[float]] = {}
+    for level in SURGE_LEVELS:
+        dense = np.zeros(n, dtype=np.float64)
+        idx, values = impact.affected[level]
+        dense[idx] = values
+        rounded = np.round(dense, 3)
+        # Keep genuinely wet cells wet after rounding, so affected counts don't change.
+        rounded = np.where((dense > 0) & (rounded <= 0), 0.001, rounded)
+        depth_payload[str(level)] = rounded.tolist()
+    payload = {
+        "format": RESULTS_FORMAT,
+        "summary": impact.summary,
+        "lon": np.round(impact.lon, 6).tolist(),
+        "lat": np.round(impact.lat, 6).tolist(),
+        "depth": depth_payload,
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with gzip.open(tmp, "wt", encoding="utf-8") as fh:
+        json.dump(payload, fh, separators=(",", ":"))
+    os.replace(tmp, path)
+
+
+def read_results(path: Path) -> Impact:
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", encoding="utf-8") as fh:
+        payload = json.load(fh)
+    if payload.get("format") != RESULTS_FORMAT:
+        raise ImpactUnavailable(f"{path.name} was made by a different version of the precompute script.")
+    lon = np.asarray(payload["lon"], dtype=np.float64)
+    lat = np.asarray(payload["lat"], dtype=np.float64)
+    affected: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    for level in SURGE_LEVELS:
+        depth = np.asarray(payload["depth"][str(level)], dtype=np.float32)
+        idx = np.flatnonzero(depth > 0)
+        affected[level] = (idx, depth[idx])
+    return Impact(
+        summary=payload["summary"],
         buildings_available=True,
         affected=affected,
         lon=lon,

@@ -1,12 +1,15 @@
 # Uploading data to the Risk Atlas
 
-This guide covers the two data sets the Coastal Flooding theme uses:
+This guide covers the data the Coastal Flooding theme and the Building Impact panel use:
 
 | What | Where it goes in the repo | Required? |
 |---|---|---|
 | Storm-surge depth rasters, 1 m, 2 m, 3 m, 4 m | `backend/data/rasters/coastal_flood/` | Yes, for the four Storm Surge Depth layers |
 | Coastal flood hazard raster (depth bands) | `backend/data/rasters/coastal_flood/` | Yes, for the Coastal Flood Hazard layer |
-| Building footprints (GeoJSON) | `backend/data/buildings/` | Optional, for the Building Impact panel |
+| Building impact results (`impact_results.json.gz`), made from the footprints | `backend/data/buildings/` | Optional, for the building counts and map in the Building Impact panel |
+
+The building footprints themselves (616 MB) are too large for the repo. They are kept in the
+GitHub release `footprints-v1`, and only the small results file is committed.
 
 The app reads these files straight from the repo. Once they are on `main` and Railway
 has redeployed, the layers and statistics work without any other change.
@@ -47,13 +50,34 @@ rasters/
     Coastal_Flood_Hazard.tif
 ```
 
-**Building footprints (optional).** Export the footprints as one GeoJSON file in
-WGS 84 (EPSG:4326). In QGIS, right-click the layer, choose *Export > Save Features As…*,
-set the format to *GeoJSON* and the CRS to *EPSG:4326*, and save it as
-`lagos_building_footprints.geojson`. Only the geometry is used, so attributes can be
-dropped. If the file is over 50 MB, compress it with `gzip` and name it
-`lagos_building_footprints.geojson.gz`. GitHub's web uploader is limited to 25 MB per
-file, so use the Git method in step 2 for large files.
+## 1b. Building footprints (optional)
+
+The footprints are used once, on your computer, to produce a small results file. The server
+never reads the 616 MB file.
+
+1. Download `lagos_building_footprints.geojson.gz` from the release
+   `footprints-v1` (Releases on the repository page), and unzip it, or use your own
+   `lagos_building_footprints.geojson` file in WGS 84 (EPSG:4326).
+2. Use Python 3.12 with the backend requirements installed (`pip install -r requirements.txt`
+   from the `backend` folder, after cloning the repo).
+3. From the `backend` folder, run:
+
+   ```bash
+   python scripts/precompute_building_impact.py "C:\path\to\lagos_building_footprints.geojson"
+   ```
+
+   It writes `backend/data/buildings/impact_results.json.gz` and prints the totals for
+   1–4 m. The file is typically a few megabytes.
+4. Commit and push only that file:
+
+   ```bash
+   git checkout -b building-results
+   git add backend/data/buildings/impact_results.json.gz
+   git commit -m "Add precomputed building impact results"
+   git push -u origin building-results
+   ```
+
+   Then open a pull request into `main`.
 
 ## 2. Upload to GitHub
 
@@ -110,7 +134,7 @@ Then open a pull request on GitHub from `storm-surge-data` into `main`.
 | Missing | What you see |
 |---|---|
 | A surge raster | The layer shows *"… isn't on the server yet"* when ticked. The impact table reports that the raster is missing. |
-| The footprint file | The Building Impact table shows flooded area only, and *Map affected buildings* stays disabled. |
+| The results file (`impact_results.json.gz`) | The Building Impact table shows flooded area only, and *Map affected buildings* stays disabled. |
 
 ## How the numbers are calculated
 
