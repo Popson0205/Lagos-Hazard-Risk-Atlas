@@ -13,3 +13,4 @@ pyproj==3.6.1
 titiler.core==1.2.1
 planetary-computer==1.0.0
 python-dotenv==1.0.1
+ijson==3.3.0
