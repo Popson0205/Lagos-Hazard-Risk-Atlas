@@ -44,6 +44,29 @@ export function renderLegend(container: HTMLElement, detail: LayerDetail | null)
   if (!detail) return;
 
   const style = detail.style;
+
+  // Class rasters (e.g. coastal flood depth bands): one swatch per class.
+  if (style?.classes?.length) {
+    const title = document.createElement("div");
+    title.className = "legend-title";
+    title.textContent = detail.name;
+    container.appendChild(title);
+    const list = document.createElement("ul");
+    list.className = "legend-classes";
+    for (const c of style.classes) {
+      const li = document.createElement("li");
+      const sw = document.createElement("span");
+      sw.className = "legend-swatch";
+      sw.style.background = c.color;
+      const label = document.createElement("span");
+      label.textContent = c.label;
+      li.append(sw, label);
+      list.appendChild(li);
+    }
+    container.appendChild(list);
+    return;
+  }
+
   let gradient: string | null = null;
   let range: [number, number] | null = null;
 

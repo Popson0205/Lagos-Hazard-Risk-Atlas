@@ -44,7 +44,8 @@ import re
 import threading
 import time
 from datetime import date, datetime, timedelta
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
+import json
 
 from pystac_client import Client
 
@@ -187,6 +188,7 @@ def titiler_tile_url(
     colormap_name: str | None = None,
     rescale: str | None = None,
     nodata: float | None = None,
+    colormap: dict | None = None,
 ) -> str:
     """Build a TiTiler tile URL template for a given (already-signed) COG URL.
 
@@ -207,6 +209,10 @@ def titiler_tile_url(
         # Plain URLs only: treat this value as "no data" so it renders
         # transparent (local rasters get the same effect via a display copy).
         base += f"&nodata={nodata_param}"
+    if colormap is not None:
+        # Discrete colour table, e.g. {"1": [r, g, b, a], ...} for class rasters.
+        # Passed as JSON (TiTiler accepts it in place of colormap_name).
+        base += "&colormap=" + quote(json.dumps(colormap, separators=(",", ":")), safe="")
     return base
 
 

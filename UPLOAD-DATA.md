@@ -5,6 +5,7 @@ This guide covers the two data sets the Coastal Flooding theme uses:
 | What | Where it goes in the repo | Required? |
 |---|---|---|
 | Storm-surge depth rasters, 1 m, 2 m, 3 m, 4 m | `backend/data/rasters/coastal_flood/` | Yes, for the four Storm Surge Depth layers |
+| Coastal flood hazard raster (depth bands) | `backend/data/rasters/coastal_flood/` | Yes, for the Coastal Flood Hazard layer |
 | Building footprints (GeoJSON) | `backend/data/buildings/` | Optional, for the Building Impact panel |
 
 The app reads these files straight from the repo. Once they are on `main` and Railway
@@ -12,16 +13,17 @@ has redeployed, the layers and statistics work without any other change.
 
 ## 1. Prepare the files on your computer
 
-Rename the surge rasters so they match the names above. The copies in the project folder
+Rename the rasters so they match the names above. The copies in the project folder
 begin with `Copy of `, which the app does not expect.
 
-Upload only these four files:
+Upload only these five files:
 
 ```
-Copy of Lagos_Surge_Depth_1m.tif  ->  Lagos_Surge_Depth_1m.tif
-Copy of Lagos_Surge_Depth_2m.tif  ->  Lagos_Surge_Depth_2m.tif
-Copy of Lagos_Surge_Depth_3m.tif  ->  Lagos_Surge_Depth_3m.tif
-Copy of Lagos_Surge_Depth_4m.tif  ->  Lagos_Surge_Depth_4m.tif
+Copy of Lagos_Surge_Depth_1m.tif       ->  Lagos_Surge_Depth_1m.tif
+Copy of Lagos_Surge_Depth_2m.tif       ->  Lagos_Surge_Depth_2m.tif
+Copy of Lagos_Surge_Depth_3m.tif       ->  Lagos_Surge_Depth_3m.tif
+Copy of Lagos_Surge_Depth_4m.tif       ->  Lagos_Surge_Depth_4m.tif
+Copy of Lagos_Coastal_Flood_Hazard.tif ->  Coastal_Flood_Hazard.tif
 ```
 
 Leave these out. The app does not use them, and some are ArcGIS lock files that will
@@ -31,7 +33,7 @@ break a Git commit:
 - `*.xml`, `*.aux.xml` (metadata, not read by the app)
 - `*.ovr` (overviews, not needed at this size)
 - `*.tfw` (the georeferencing is already inside the `.tif`)
-- `*.vat.dbf`, `*.vat.cpg` and `Coastal_Flood_Hazard.*` (not used yet)
+- `*.vat.dbf` and `*.vat.cpg` (the attribute table; the app uses the colours and band labels in the catalogue instead)
 
 Your folder on the computer should look like this:
 
@@ -42,6 +44,7 @@ rasters/
     Lagos_Surge_Depth_2m.tif
     Lagos_Surge_Depth_3m.tif
     Lagos_Surge_Depth_4m.tif
+    Coastal_Flood_Hazard.tif
 ```
 
 **Building footprints (optional).** Export the footprints as one GeoJSON file in

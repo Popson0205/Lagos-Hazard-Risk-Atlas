@@ -120,7 +120,11 @@ def get_layer(
             colormap = (layer.style or {}).get("colormap_name")
             rescale = (layer.style or {}).get("rescale")
             tile_url = titiler_tile_url(
-                layer.raster_url, colormap, rescale, nodata=(layer.style or {}).get("nodata")
+                layer.raster_url,
+                colormap,
+                rescale,
+                nodata=(layer.style or {}).get("nodata"),
+                colormap=(layer.style or {}).get("colormap"),
             )
     elif layer.layer_type == "vector":
         features_url = f"{settings.api_v1_prefix}/layers/{layer.id}/features"

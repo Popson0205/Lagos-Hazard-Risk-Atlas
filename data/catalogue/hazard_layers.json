@@ -48,8 +48,8 @@
       "nodata": 0,
       "max_native_zoom": 13,
       "surge_level_m": 1,
-      "exclusive_group": "storm_surge_depth",
-      "group_label": "Storm surge depth"
+      "exclusive_group": "coastal_flood_layers",
+      "group_label": "Coastal flood layers"
     },
     "is_public": true
   },
@@ -72,8 +72,8 @@
       "nodata": 0,
       "max_native_zoom": 13,
       "surge_level_m": 2,
-      "exclusive_group": "storm_surge_depth",
-      "group_label": "Storm surge depth"
+      "exclusive_group": "coastal_flood_layers",
+      "group_label": "Coastal flood layers"
     },
     "is_public": true
   },
@@ -96,8 +96,8 @@
       "nodata": 0,
       "max_native_zoom": 13,
       "surge_level_m": 3,
-      "exclusive_group": "storm_surge_depth",
-      "group_label": "Storm surge depth"
+      "exclusive_group": "coastal_flood_layers",
+      "group_label": "Coastal flood layers"
     },
     "is_public": true
   },
@@ -120,8 +120,55 @@
       "nodata": 0,
       "max_native_zoom": 13,
       "surge_level_m": 4,
-      "exclusive_group": "storm_surge_depth",
-      "group_label": "Storm surge depth"
+      "exclusive_group": "coastal_flood_layers",
+      "group_label": "Coastal flood layers"
+    },
+    "is_public": true
+  },
+  {
+    "id": "coastal_flooding_hazard_classes",
+    "hazard_theme_id": "coastal_flooding",
+    "scenario_id": "baseline",
+    "name": "Coastal Flood Hazard (Depth Bands)",
+    "layer_type": "raster",
+    "source": "Project coastal flood hazard model for Lagos State (client data, ArcGIS raster, UTM 31N)",
+    "unit": null,
+    "resolution": "30m",
+    "methodology": "Coastal flood hazard reclassified from the 4 m surge depth model into four depth bands: class 1 = 0–1 m, class 2 = 1–2 m, class 3 = 2–3 m, class 4 = 3–4 m of water. Cells with no flooding are transparent. Colours follow the client's ArcGIS symbology. The band labels follow the reclassification and the pixel counts; the attribute table's own labels (\"Flood_Rise\", \"Severity\") appear to be reversed and are not used.",
+    "raster_url": "local://rasters/coastal_flood/Coastal_Flood_Hazard.tif",
+    "style": {
+      "colormap": {
+        "1": [230, 174, 101, 255],
+        "2": [94, 101, 246, 255],
+        "3": [105, 212, 243, 255],
+        "4": [91, 232, 99, 255]
+      },
+      "classes": [
+        {
+          "value": 1,
+          "label": "0–1 m",
+          "color": "#e6ae65"
+        },
+        {
+          "value": 2,
+          "label": "1–2 m",
+          "color": "#5e65f6"
+        },
+        {
+          "value": 3,
+          "label": "2–3 m",
+          "color": "#69d4f3"
+        },
+        {
+          "value": 4,
+          "label": "3–4 m",
+          "color": "#5be863"
+        }
+      ],
+      "fixed_range": true,
+      "max_native_zoom": 13,
+      "exclusive_group": "coastal_flood_layers",
+      "group_label": "Coastal flood layers"
     },
     "is_public": true
   },

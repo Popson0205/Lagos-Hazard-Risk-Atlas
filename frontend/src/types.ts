@@ -38,6 +38,10 @@ export interface LayerStyle {
   exclusive_group?: string;
   group_label?: string;
   surge_level_m?: number;
+  /** Discrete colour table for class rasters (TiTiler colormap JSON). */
+  colormap?: Record<string, number[]>;
+  /** Legend entries for class rasters: one swatch per class value. */
+  classes?: { value: number; label: string; color: string }[];
   /** Present only on "live" layers — which Planetary Computer STAC
    * collection to browse/search scenes from (see STACItem below). */
   stac?: { collection: string };
