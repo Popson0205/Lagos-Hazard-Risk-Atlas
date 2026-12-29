@@ -1,5 +1,9 @@
 """Building exposure to storm-surge depth (see services/building_impact.py)."""
+import gzip
+import json
+
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import Response
 
 from app.services import building_impact
 
@@ -42,4 +46,14 @@ def affected_buildings(level: int = Query(..., ge=1, le=4, description="Surge le
         }
         for i, d in zip(idx.tolist(), depth.tolist())
     ]
-    return {"type": "FeatureCollection", "level_m": level, "features": features}
+    # Large response (tens of MB uncompressed for the 4 m level): send it gzipped.
+    body = gzip.compress(
+        json.dumps({"type": "FeatureCollection", "level_m": level, "features": features},
+                   separators=(",", ":")).encode("utf-8"),
+        compresslevel=6,
+    )
+    return Response(
+        content=body,
+        media_type="application/geo+json",
+        headers={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"},
+    )
