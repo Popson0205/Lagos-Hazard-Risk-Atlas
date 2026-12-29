@@ -34,10 +34,13 @@ Footprints are processed in chunks, so memory stays bounded however large the fi
 """
 from __future__ import annotations
 
+import base64
 import gzip
+import io
 import json
 import os
 import threading
+from array import array
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Iterator
@@ -61,7 +64,8 @@ FOOTPRINT_FILES = (
 )
 SURGE_LEVELS = (1, 2, 3, 4)
 BAND_LABELS = ("0–1 m", "1–2 m", "2–3 m", "3–4 m")  # index i holds depths in (i, i+1]
-RESULTS_FORMAT = 2
+RESULTS_FORMAT = 3
+ACCEPTED_RESULTS_FORMATS = (2, 3)
 # Footprint outlines are stored as integers in units of 1e-5 degrees (about 1 m).
 COORD_SCALE = 100_000
 SIMPLIFY_DEG = 0.00001
@@ -70,6 +74,37 @@ CHUNK_SIZE = 50_000
 
 class ImpactUnavailable(Exception):
     """The surge rasters aren't on the server, or the inputs can't be combined."""
+
+
+class Outlines:
+    """Outlines of the kept buildings, stored as one flat int32 array plus
+    offsets. Far lighter in memory than a list of lists of Python ints."""
+
+    def __init__(self, flat: np.ndarray, offsets: np.ndarray) -> None:
+        self.flat = flat  # int32, all coordinates in COORD_SCALE units
+        self.offsets = offsets  # int64, length n + 1
+
+    def __len__(self) -> int:
+        return len(self.offsets) - 1
+
+    def get(self, i: int) -> np.ndarray:
+        return self.flat[self.offsets[i]:self.offsets[i + 1]]
+
+    @classmethod
+    def from_iter(cls, sequences: Iterable[list[int]]) -> "Outlines":
+        flat = array("i")
+        offsets = array("q", [0])
+        for seq in sequences:
+            flat.extend(seq)
+            offsets.append(len(flat))
+        return cls(
+            np.frombuffer(flat, dtype=np.int32).copy(),
+            np.frombuffer(offsets, dtype=np.int64).copy(),
+        )
+
+    @classmethod
+    def empty(cls, n: int) -> "Outlines":
+        return cls(np.zeros(0, dtype=np.int32), np.zeros(n + 1, dtype=np.int64))
 
 
 @dataclass
@@ -82,7 +117,9 @@ class Impact:
     lat: np.ndarray | None = None
     # Simplified outline of each affected building, as flat integer coordinates
     # (x0, y0, x1, y1, ...) in COORD_SCALE units. Aligned with lon/lat.
-    geoms: list[list[int]] | None = None
+    geoms: Outlines | None = None
+    # Gzipped GeoJSON per surge level, built on first request.
+    gz_cache: dict[int, bytes] = field(default_factory=dict)
 
 
 @dataclass
@@ -355,7 +392,7 @@ def finish(base: dict[str, Any], acc: Accumulated, source: str) -> Impact:
         affected=affected,
         lon=acc.lon[keep],
         lat=acc.lat[keep],
-        geoms=[_outline_ints(g) for g in acc.geom],
+        geoms=Outlines.from_iter(_outline_ints(g) for g in acc.geom),
     )
 
 
@@ -375,9 +412,9 @@ def _outline_ints(geom) -> list[int]:
 def footprint_geometry(impact: Impact, i: int) -> dict[str, Any]:
     """GeoJSON geometry for affected building i: its outline, or a point if the
     outline could not be kept."""
-    flat = impact.geoms[i] if impact.geoms else []
+    flat = _outlines(impact).get(i)
     if len(flat) >= 6:
-        ring = (np.asarray(flat, dtype=np.float64).reshape(-1, 2) / COORD_SCALE).tolist()
+        ring = (flat.astype(np.float64).reshape(-1, 2) / COORD_SCALE).tolist()
         ring.append(ring[0])
         return {"type": "Polygon", "coordinates": [ring]}
     return {
@@ -387,6 +424,14 @@ def footprint_geometry(impact: Impact, i: int) -> dict[str, Any]:
 
 
 # --- precomputed results ----------------------------------------------------
+
+def _outlines(impact: Impact) -> Outlines:
+    return impact.geoms if impact.geoms is not None else Outlines.empty(len(impact.lon))
+
+
+def _b64(values: np.ndarray, dtype: str) -> str:
+    return base64.b64encode(values.astype(dtype).tobytes()).decode("ascii")
+
 
 def write_results(path: Path, impact: Impact) -> None:
     """Write the affected buildings and summary as one small gzipped JSON file."""
@@ -405,7 +450,8 @@ def write_results(path: Path, impact: Impact) -> None:
         "summary": impact.summary,
         "lon": np.round(impact.lon, 6).tolist(),
         "lat": np.round(impact.lat, 6).tolist(),
-        "geom": impact.geoms or [],
+        "geom_flat": _b64(_outlines(impact).flat, "<i4"),
+        "geom_offsets": _b64(_outlines(impact).offsets, "<i4"),
         "depth": depth_payload,
     }
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -419,24 +465,55 @@ def read_results(path: Path) -> Impact:
     opener = gzip.open if path.suffix == ".gz" else open
     with opener(path, "rt", encoding="utf-8") as fh:
         payload = json.load(fh)
-    if payload.get("format") != RESULTS_FORMAT:
+    if payload.get("format") not in ACCEPTED_RESULTS_FORMATS:
         raise ImpactUnavailable(f"{path.name} was made by a different version of the precompute script.")
     lon = np.asarray(payload["lon"], dtype=np.float64)
     lat = np.asarray(payload["lat"], dtype=np.float64)
-    geoms = payload.get("geom") or None
+    if "geom_flat" in payload:  # format 3: compact base64 arrays
+        flat = np.frombuffer(base64.b64decode(payload["geom_flat"]), dtype="<i4").copy()
+        offsets = np.frombuffer(base64.b64decode(payload["geom_offsets"]), dtype="<i4").astype(np.int64)
+        geoms = Outlines(flat, offsets)
+    else:  # format 2: a list of coordinate lists
+        geoms = Outlines.from_iter(payload.get("geom") or [[]] * len(lon))
+    summary = payload["summary"]
     affected: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     for level in SURGE_LEVELS:
         depth = np.asarray(payload["depth"][str(level)], dtype=np.float32)
         idx = np.flatnonzero(depth > 0)
         affected[level] = (idx, depth[idx])
     return Impact(
-        summary=payload["summary"],
+        summary=summary,
         buildings_available=True,
         affected=affected,
         lon=lon,
         lat=lat,
         geoms=geoms,
     )
+
+
+def level_geojson_gz(impact: Impact, level: int) -> bytes:
+    """Affected buildings for one surge level as gzipped GeoJSON. Built once per
+    level and kept, so repeat requests don't rebuild 40 MB of JSON."""
+    cached = impact.gz_cache.get(level)
+    if cached is not None:
+        return cached
+    idx, depth = impact.affected[level]
+    # Stream each feature into the gzip writer, so the full JSON text is never
+    # held in memory at once.
+    buf = io.BytesIO()
+    with gzip.GzipFile(fileobj=buf, mode="wb", compresslevel=6) as gz:
+        gz.write(('{"type":"FeatureCollection","level_m":%d,"features":[' % level).encode("utf-8"))
+        for n, (i, d) in enumerate(zip(idx.tolist(), depth.tolist())):
+            feature = {
+                "type": "Feature",
+                "geometry": footprint_geometry(impact, i),
+                "properties": {"depth_m": round(float(d), 2), "band": band_label(float(d))},
+            }
+            gz.write(((b"," if n else b"") + json.dumps(feature, separators=(",", ":")).encode("utf-8")))
+        gz.write(b"]}")
+    gz_bytes = buf.getvalue()
+    impact.gz_cache[level] = gz_bytes
+    return gz_bytes
 
 
 def buildings_in_area(impact: Impact, geometry: dict[str, Any]) -> list[dict[str, Any]]:
