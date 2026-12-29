@@ -61,7 +61,10 @@ FOOTPRINT_FILES = (
 )
 SURGE_LEVELS = (1, 2, 3, 4)
 BAND_LABELS = ("0–1 m", "1–2 m", "2–3 m", "3–4 m")  # index i holds depths in (i, i+1]
-RESULTS_FORMAT = 1
+RESULTS_FORMAT = 2
+# Footprint outlines are stored as integers in units of 1e-5 degrees (about 1 m).
+COORD_SCALE = 100_000
+SIMPLIFY_DEG = 0.00001
 CHUNK_SIZE = 50_000
 
 
@@ -77,6 +80,9 @@ class Impact:
     affected: dict[int, tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)
     lon: np.ndarray | None = None
     lat: np.ndarray | None = None
+    # Simplified outline of each affected building, as flat integer coordinates
+    # (x0, y0, x1, y1, ...) in COORD_SCALE units. Aligned with lon/lat.
+    geoms: list[list[int]] | None = None
 
 
 @dataclass
@@ -97,6 +103,7 @@ class Accumulated:
     area: np.ndarray
     sampled: np.ndarray
     depth: dict[int, np.ndarray]
+    geom: np.ndarray  # outlines of the buildings wet at any level, in keep order
 
 
 _lock = threading.Lock()
@@ -232,7 +239,7 @@ def accumulate(features: Iterable[dict[str, Any]], grid: Grid, chunk_size: int =
     def project(coords: np.ndarray) -> np.ndarray:
         return np.column_stack(to_grid.transform(coords[:, 0], coords[:, 1]))
 
-    parts: dict[str, list] = {"lon": [], "lat": [], "area": [], "sampled": []}
+    parts: dict[str, list] = {"lon": [], "lat": [], "area": [], "sampled": [], "geom": []}
     for level in SURGE_LEVELS:
         parts[str(level)] = []
     total = 0
@@ -270,6 +277,10 @@ def accumulate(features: Iterable[dict[str, Any]], grid: Grid, chunk_size: int =
             sampled[i] = True
             for level in SURGE_LEVELS:
                 max_depth[level][i] = grid.depths[level][r0:r1, c0:c1][mask].max()
+        wet_any = np.zeros(m, dtype=bool)
+        for level in SURGE_LEVELS:
+            wet_any |= max_depth[level] > 0
+        parts["geom"].append(shapely.simplify(wgs[wet_any], SIMPLIFY_DEG, preserve_topology=True))
         parts["lon"].append(shapely.get_x(rep).astype(np.float64))
         parts["lat"].append(shapely.get_y(rep).astype(np.float64))
         parts["area"].append(area.astype(np.float64))
@@ -305,6 +316,7 @@ def accumulate(features: Iterable[dict[str, Any]], grid: Grid, chunk_size: int =
         area=cat("area"),
         sampled=cat("sampled"),
         depth={level: cat(str(level)) for level in SURGE_LEVELS},
+        geom=cat("geom"),
     )
 
 
@@ -343,7 +355,35 @@ def finish(base: dict[str, Any], acc: Accumulated, source: str) -> Impact:
         affected=affected,
         lon=acc.lon[keep],
         lat=acc.lat[keep],
+        geoms=[_outline_ints(g) for g in acc.geom],
     )
+
+
+def _outline_ints(geom) -> list[int]:
+    """The outline of one building as flat integer coordinates. A multipart
+    footprint keeps its largest part; holes are dropped."""
+    if geom is None or geom.is_empty:
+        return []
+    if geom.geom_type == "MultiPolygon":
+        geom = max(geom.geoms, key=lambda part: part.area)
+    if geom.geom_type != "Polygon":
+        return []
+    ring = np.asarray(geom.exterior.coords)[:-1]  # drop the repeated closing point
+    return np.round(ring * COORD_SCALE).astype(np.int64).ravel().tolist()
+
+
+def footprint_geometry(impact: Impact, i: int) -> dict[str, Any]:
+    """GeoJSON geometry for affected building i: its outline, or a point if the
+    outline could not be kept."""
+    flat = impact.geoms[i] if impact.geoms else []
+    if len(flat) >= 6:
+        ring = (np.asarray(flat, dtype=np.float64).reshape(-1, 2) / COORD_SCALE).tolist()
+        ring.append(ring[0])
+        return {"type": "Polygon", "coordinates": [ring]}
+    return {
+        "type": "Point",
+        "coordinates": [round(float(impact.lon[i]), 6), round(float(impact.lat[i]), 6)],
+    }
 
 
 # --- precomputed results ----------------------------------------------------
@@ -365,6 +405,7 @@ def write_results(path: Path, impact: Impact) -> None:
         "summary": impact.summary,
         "lon": np.round(impact.lon, 6).tolist(),
         "lat": np.round(impact.lat, 6).tolist(),
+        "geom": impact.geoms or [],
         "depth": depth_payload,
     }
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -382,6 +423,7 @@ def read_results(path: Path) -> Impact:
         raise ImpactUnavailable(f"{path.name} was made by a different version of the precompute script.")
     lon = np.asarray(payload["lon"], dtype=np.float64)
     lat = np.asarray(payload["lat"], dtype=np.float64)
+    geoms = payload.get("geom") or None
     affected: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     for level in SURGE_LEVELS:
         depth = np.asarray(payload["depth"][str(level)], dtype=np.float32)
@@ -393,6 +435,7 @@ def read_results(path: Path) -> Impact:
         affected=affected,
         lon=lon,
         lat=lat,
+        geoms=geoms,
     )
 
 

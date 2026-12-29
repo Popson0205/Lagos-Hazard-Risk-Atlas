@@ -22,8 +22,8 @@ def impact_summary():
 
 @router.get("/buildings")
 def affected_buildings(level: int = Query(..., ge=1, le=4, description="Surge level in metres (1-4)")):
-    """Affected buildings for one surge level, as points at each footprint's
-    interior point, with the deepest water under that building."""
+    """Affected buildings for one surge level, as footprint outlines (simplified
+    to about 1 m), with the deepest water under that building."""
     impact = _load()
     if not impact.buildings_available:
         raise HTTPException(
@@ -34,10 +34,7 @@ def affected_buildings(level: int = Query(..., ge=1, le=4, description="Surge le
     features = [
         {
             "type": "Feature",
-            "geometry": {
-                "type": "Point",
-                "coordinates": [round(float(impact.lon[i]), 6), round(float(impact.lat[i]), 6)],
-            },
+            "geometry": building_impact.footprint_geometry(impact, i),
             "properties": {
                 "depth_m": round(float(d), 2),
                 "band": building_impact.band_label(float(d)),
