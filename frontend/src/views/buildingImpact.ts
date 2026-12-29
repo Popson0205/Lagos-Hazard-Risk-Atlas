@@ -9,6 +9,9 @@ const BAND_COLORS = ["#fde68a", "#fbbf24", "#f97316", "#b91c1c"];
 
 const fmtInt = (n: number) => n.toLocaleString("en-GB");
 
+/** Index (0–3) of the depth band a depth in metres falls into. */
+const bandIndexFor = (depth: number) => Math.min(Math.max(Math.ceil(depth), 1), BAND_COLORS.length) - 1;
+
 /**
  * Building Impact panel, under Data Layers in the explorer sidebar.
  *
@@ -108,23 +111,24 @@ export function initBuildingImpact(map: L.Map): void {
       const fc = await api.getImpactBuildings(level);
       if (seq !== requestSeq) return; // a newer choice has replaced this one
       const features = fc.features ?? [];
-      for (const f of features) {
-        const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
-        const depth = Number((f.properties as { depth_m: number }).depth_m);
-        const bandIndex = Math.min(Math.max(Math.ceil(depth), 1), BAND_COLORS.length) - 1;
-        L.circleMarker([lat, lon], {
-          renderer: canvas,
-          radius: 3,
-          stroke: true,
-          color: "#0b1524",
-          weight: 0.6,
-          fillColor: BAND_COLORS[bandIndex],
-          fillOpacity: 0.9,
-          interactive: true,
-        })
-          .bindTooltip(`${summary?.bands[bandIndex] ?? ""} · ${depth.toFixed(2)} m of water`)
-          .addTo(buildingLayer);
-      }
+      // One polygon layer for the whole level, drawn on the shared canvas renderer.
+      L.geoJSON(fc, {
+        style: (feature) => {
+          const depth = Number((feature?.properties as { depth_m?: number } | undefined)?.depth_m ?? 0);
+          return {
+            renderer: canvas,
+            color: "#0b1524",
+            weight: 0.5,
+            fillColor: BAND_COLORS[bandIndexFor(depth)],
+            fillOpacity: 0.9,
+          };
+        },
+        onEachFeature: (feature, layer) => {
+          const depth = Number((feature.properties as { depth_m: number }).depth_m);
+          const bandIndex = bandIndexFor(depth);
+          layer.bindTooltip(`${summary?.bands[bandIndex] ?? ""} · ${depth.toFixed(2)} m of water`);
+        },
+      }).addTo(buildingLayer);
       statusEl!.textContent = `${fmtInt(features.length)} buildings affected at the ${label}.`;
     } catch (err) {
       if (seq !== requestSeq) return;
