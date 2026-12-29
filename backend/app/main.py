@@ -13,6 +13,7 @@ from app.config import get_settings
 from app.database import engine
 from app.tiler import create_tiler_app
 from app import accounts
+from app.services import local_rasters
 from app.routers import hazards, layers, features, scenarios, search, analysis, health, boundaries, imagery, impact
 
 settings = get_settings()
@@ -59,6 +60,14 @@ app.include_router(accounts.avatar_router, prefix=settings.api_v1_prefix, depend
 @app.on_event("startup")
 def _create_account_tables() -> None:
     accounts.init_tables()
+
+
+@app.on_event("startup")
+def _warm_surge_rasters() -> None:
+    try:
+        local_rasters.warm_surge_derived_copies()
+    except Exception as exc:  # a missing raster shouldn't stop the server starting
+        log.warning("Could not prepare surge raster copies: %s", exc)
 
 
 @app.exception_handler(OperationalError)

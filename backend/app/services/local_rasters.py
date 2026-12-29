@@ -105,3 +105,15 @@ def _derived_copy(source: Path, nodata: float) -> Path:
                 dst.write(out, 1)
         os.replace(tmp, target)
     return target
+
+
+def warm_surge_derived_copies(nodata: float = 0.0) -> None:
+    """Create the display copies of the storm-surge rasters now, at startup.
+
+    The copies live in the temporary folder, which is emptied when the server
+    restarts. Tile URLs already open in a browser point at them, so without
+    this they return 404 until the layer is reselected.
+    """
+    raster_dir = DATA_DIR / "rasters" / "coastal_flood"
+    for path in sorted(raster_dir.glob("Lagos_Surge_Depth_*m.tif")):
+        prepare_raster(f"{LOCAL_PREFIX}rasters/coastal_flood/{path.name}", nodata)
