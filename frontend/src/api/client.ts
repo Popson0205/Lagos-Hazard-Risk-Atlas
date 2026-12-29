@@ -10,6 +10,7 @@ import type {
   AnalysisRequest,
   AnalysisResult,
   STACItem,
+  ImpactAreaResult,
   ImpactSummary,
 } from "../types";
 
@@ -98,6 +99,10 @@ export const api = {
   /** Flooded area per storm-surge level, plus buildings affected and their
    * depth bands when footprints are loaded (see backend/app/services/building_impact.py). */
   getImpactSummary: () => getJSON<ImpactSummary>(`${BASE}/impact/summary`),
+
+  /** Affected buildings inside an area (LGA, ward, or drawn), per surge level and depth band. */
+  getImpactArea: (geometry: GeoJSON.Geometry) =>
+    postJSON<ImpactAreaResult>(`${BASE}/impact/area`, { geometry }),
 
   /** Affected buildings for one surge level, as points with their depth. */
   getImpactBuildings: (level: number) =>

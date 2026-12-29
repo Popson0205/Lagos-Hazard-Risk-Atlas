@@ -2,7 +2,10 @@
 import gzip
 import json
 
+from typing import Any
+
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel
 from fastapi.responses import Response
 
 from app.services import building_impact
@@ -57,3 +60,19 @@ def affected_buildings(level: int = Query(..., ge=1, le=4, description="Surge le
         media_type="application/geo+json",
         headers={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"},
     )
+
+
+class AreaRequest(BaseModel):
+    geometry: dict[str, Any]  # GeoJSON geometry of the area (state, LGA, ward or drawn)
+
+
+@router.post("/area")
+def buildings_for_area(body: AreaRequest):
+    """Affected buildings inside an area, per surge level and depth band."""
+    impact = _load()
+    if not impact.buildings_available:
+        return {"available": False, "scenarios": []}
+    return {
+        "available": True,
+        "scenarios": building_impact.buildings_in_area(impact, body.geometry),
+    }

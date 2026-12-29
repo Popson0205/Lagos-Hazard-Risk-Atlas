@@ -20,6 +20,42 @@ const bandIndexFor = (depth: number) => Math.min(Math.max(Math.ceil(depth), 1), 
  * The select below the table draws the affected buildings for one level on
  * the map, coloured by depth.
  */
+/**
+ * HTML table of affected buildings inside an analysed area, for the analysis
+ * summary. Returns "" when footprints aren't loaded or the request fails, so
+ * the analysis itself is never blocked by it.
+ */
+export async function areaImpactHtml(geometry: GeoJSON.Geometry): Promise<string> {
+  try {
+    const res = await api.getImpactArea(geometry);
+    if (!res.available || res.scenarios.length === 0) return "";
+    const bands = Object.keys(res.scenarios[0].buildings_by_band);
+    const rows = res.scenarios
+      .map(
+        (sc) => `<tr>
+          <th scope="row">${escapeHtml(sc.label)}</th>
+          <td>${fmtInt(sc.buildings_affected)}</td>
+          ${bands.map((b) => `<td>${fmtInt(sc.buildings_by_band[b] ?? 0)}</td>`).join("")}
+        </tr>`
+      )
+      .join("");
+    return `
+      <h4 class="modal-subhead">Buildings affected (storm surge)</h4>
+      <div class="impact-scroll">
+        <table class="impact-table">
+          <caption class="sr-only">Buildings affected in this area by storm surge level</caption>
+          <thead><tr><th scope="col">Surge</th><th scope="col">Affected</th>${bands
+            .map((b) => `<th scope="col">${escapeHtml(b)}</th>`)
+            .join("")}</tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+      <p class="modal-note">A building counts when its interior point lies inside this area.</p>`;
+  } catch {
+    return "";
+  }
+}
+
 export function initBuildingImpact(map: L.Map): void {
   const bodyEl = document.getElementById("impact-body") as HTMLDivElement | null;
   const levelEl = document.getElementById("impact-level") as HTMLSelectElement | null;

@@ -17,7 +17,7 @@ import {
   modalFocus, setActionContext, escapeHtml, areaChartHtml, expandSection, promptName, type LayerCard,
 } from "../ui";
 import { saveReport } from "./reports";
-import { initBuildingImpact } from "./buildingImpact";
+import { areaImpactHtml, initBuildingImpact } from "./buildingImpact";
 
 type Aoi = AoiSelection | DrawnAoi;
 
@@ -729,6 +729,7 @@ export async function initMapWorkspace(): Promise<void> {
       const layerName = activeDetail?.name ?? "this layer";
       const unit = activeDetail?.unit ?? "";
       const hazard = hazards.find((h) => h.id === activeDetail?.hazard_theme_id);
+      const impactHtml = await areaImpactHtml(currentAoi.geometry);
 
       if (operation === "zonal_stats" && result.values) {
         const summaryHtml = buildRasterSummary(
@@ -745,7 +746,7 @@ export async function initMapWorkspace(): Promise<void> {
           hazardName: hazard?.name,
           unit,
           summaryHtml:
-            summaryHtml +
+            summaryHtml + impactHtml +
             `<p class="modal-note" style="margin-top:10px">Based on ${result.feature_count} sampled pixel(s) over ${result.area_km2} km².</p>`,
           figures: result.values,
           observedAt: result.observed_at,
@@ -759,7 +760,7 @@ export async function initMapWorkspace(): Promise<void> {
           layerName,
           hazardName: hazard?.name,
           unit,
-          summaryHtml,
+          summaryHtml: summaryHtml + impactHtml,
           figures: result.by_class,
           figureAreaUnit: "km²",
           notes: [],
@@ -770,7 +771,7 @@ export async function initMapWorkspace(): Promise<void> {
           layerName,
           hazardName: hazard?.name,
           unit,
-          summaryHtml: `<p>No pixel or feature values were returned for ${layerName} in this area.</p>`,
+          summaryHtml: `<p>No pixel or feature values were returned for ${layerName} in this area.</p>` + impactHtml,
           figures: {},
           notes: [],
         });
