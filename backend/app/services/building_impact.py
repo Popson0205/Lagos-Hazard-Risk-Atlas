@@ -439,6 +439,26 @@ def read_results(path: Path) -> Impact:
     )
 
 
+def buildings_in_area(impact: Impact, geometry: dict[str, Any]) -> list[dict[str, Any]]:
+    """Affected buildings inside an area (GeoJSON geometry), per surge level.
+    A building counts when its interior point lies inside the area."""
+    area = shape(geometry)
+    scenarios: list[dict[str, Any]] = []
+    for level in SURGE_LEVELS:
+        idx, depth = impact.affected[level]
+        inside = shapely.contains_xy(area, impact.lon[idx], impact.lat[idx])
+        d = depth[inside]
+        band = np.clip(np.ceil(d), 1, len(BAND_LABELS)).astype(int) - 1
+        scenarios.append({
+            "level_m": level,
+            "label": f"{level} m surge",
+            "buildings_affected": int(d.size),
+            "buildings_by_band": {
+                label: int(np.count_nonzero(band == i)) for i, label in enumerate(BAND_LABELS)
+            },
+        })
+    return scenarios
+
 def band_label(depth_m: float) -> str:
     """The depth band a single depth in metres falls into (for map tooltips)."""
     index = int(np.clip(np.ceil(depth_m), 1, len(BAND_LABELS))) - 1

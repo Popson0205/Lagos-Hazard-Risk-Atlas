@@ -251,3 +251,14 @@ export interface ImpactSummary {
   };
   scenarios: ImpactScenario[];
 }
+
+/** Affected buildings inside one area, from POST /impact/area. */
+export interface ImpactAreaResult {
+  available: boolean;
+  scenarios: {
+    level_m: number;
+    label: string;
+    buildings_affected: number;
+    buildings_by_band: Record<string, number>;
+  }[];
+}
